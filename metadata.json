@@ -1,0 +1,6 @@
+{
+  "name": "Shoot Hoops App",
+  "description": "Fast-paced NYC park streetball shooting game. Sink 10 baskets before 5 misses, build fiery streaks, customize your hooper, and track career stats.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

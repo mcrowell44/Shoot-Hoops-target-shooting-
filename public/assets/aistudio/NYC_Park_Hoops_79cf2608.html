@@ -1,0 +1,1207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>NYC Park Hoops</title>
+    <!-- Tailwind CSS for crisp UI overlays -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Tone.js for synthesized audio (Swish, Crushed Can Clank, Atomic Fire) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800;900&display=swap" rel="stylesheet">
+    <style>
+        * {
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-user-select: none;
+            touch-action: manipulation;
+        }
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            font-family: 'Inter', sans-serif;
+            background-color: #111827;
+        }
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+        /* Custom animations for HUD badges */
+        @keyframes pulse-fire {
+            0%, 100% { transform: scale(1); filter: brightness(1); }
+            50% { transform: scale(1.08); filter: brightness(1.3); }
+        }
+        .animate-fire {
+            animation: pulse-fire 0.4s infinite ease-in-out;
+        }
+        /* Glassmorphism panel styling */
+        .glass {
+            background: rgba(17, 24, 39, 0.85);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.15);
+        }
+        /* Custom scrollbar for match history */
+        ::-webkit-scrollbar { width: 4px; }
+        ::-webkit-scrollbar-track { background: rgba(255,255,255,0.05); }
+        ::-webkit-scrollbar-thumb { background: rgba(249,115,22,0.6); border-radius: 4px; }
+    </style>
+</head>
+<body class="relative text-white overflow-hidden">
+
+    <!-- Main Game Canvas -->
+    <canvas id="gameCanvas"></canvas>
+
+    <!-- Non-blocking Toast Notification -->
+    <div id="toast" class="fixed top-16 left-1/2 -translate-x-1/2 z-50 px-5 py-2.5 rounded-full bg-orange-600 text-white font-bold text-sm shadow-2xl opacity-0 pointer-events-none transition-opacity duration-300">
+        Copied to clipboard!
+    </div>
+
+    <!-- Active Gameplay HUD -->
+    <div id="hud" class="hidden fixed inset-0 pointer-events-none z-20 flex flex-col justify-between p-4">
+        <!-- Top Row: Score, Misses, Pause -->
+        <div class="flex items-start justify-between w-full max-w-md mx-auto">
+            <!-- Baskets Made / Goal -->
+            <div class="glass rounded-2xl px-4 py-2 flex flex-col items-center shadow-lg">
+                <span class="text-[10px] font-bold uppercase tracking-wider text-orange-400">Baskets</span>
+                <div class="text-2xl font-black leading-none mt-0.5"><span id="hudMakes">0</span><span class="text-sm text-gray-400">/10</span></div>
+                <div class="text-[11px] font-semibold text-gray-300 mt-0.5"><span id="hudPct">0%</span> FG</div>
+            </div>
+
+            <!-- Streak / Heat Tier Badge -->
+            <div id="streakBadge" class="opacity-0 transition-opacity duration-300 glass rounded-full px-4 py-1.5 flex items-center gap-1.5 shadow-lg border-orange-500/50">
+                <span id="streakIcon" class="text-lg">🔥</span>
+                <span id="streakText" class="text-sm font-black tracking-wide text-orange-400">3x</span>
+            </div>
+
+            <!-- Misses (5 Slots) & Pause Button -->
+            <div class="flex items-center gap-2 pointer-events-auto">
+                <div class="glass rounded-2xl px-3 py-2 flex flex-col items-end shadow-lg">
+                    <span class="text-[10px] font-bold uppercase tracking-wider text-red-400">Misses</span>
+                    <div id="missSlots" class="flex gap-1 mt-1">
+                        <!-- 5 circles injected by JS -->
+                    </div>
+                </div>
+                <button id="pauseBtn" class="glass w-11 h-11 rounded-2xl flex items-center justify-center hover:bg-white/10 active:scale-95 transition shadow-lg">
+                    <svg class="w-5 h-5 text-white" fill="currentColor" viewBox="0 0 24 24"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>
+                </button>
+            </div>
+        </div>
+
+        <!-- Bottom Hint (Only visible in Ready state) -->
+        <div id="readyPrompt" class="hidden flex-col items-center mb-28 pointer-events-auto">
+            <button id="goBtn" class="px-10 py-4 rounded-full bg-gradient-to-r from-orange-500 to-amber-500 text-white font-black text-2xl tracking-wider shadow-[0_0_30px_rgba(249,115,22,0.6)] hover:scale-105 active:scale-95 transition transform border-2 border-white/30">
+                TAP GO!
+            </button>
+            <p class="mt-3 text-xs font-bold uppercase tracking-widest text-white/90 drop-shadow-md bg-black/40 px-3 py-1 rounded-full">
+                Tap player or screen to shoot
+            </p>
+        </div>
+    </div>
+
+    <!-- MAIN MENU / CHARACTER SELECT OVERLAY -->
+    <div id="menuOverlay" class="fixed inset-0 z-30 flex items-center justify-center p-4 bg-black/40 backdrop-blur-[2px]">
+        <div class="glass w-full max-w-md rounded-3xl p-5 shadow-2xl flex flex-col max-h-[92vh] overflow-y-auto">
+            <!-- Header -->
+            <div class="flex items-center justify-between mb-3">
+                <div>
+                    <h1 class="text-2xl font-black tracking-tight bg-gradient-to-r from-orange-400 to-amber-300 bg-clip-text text-transparent">
+                        NYC PARK HOOPS
+                    </h1>
+                    <p class="text-[11px] font-semibold text-gray-300">First to 10 baskets before 5 misses</p>
+                </div>
+                <button id="toggleLightingBtn" class="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold flex items-center gap-1.5 transition" title="Toggle Day / Sunset">
+                    <span id="lightingIcon">☀️</span> <span id="lightingLabel">Day</span>
+                </button>
+            </div>
+
+            <!-- Tabs: Customize | Stats -->
+            <div class="flex bg-black/40 rounded-xl p-1 mb-4">
+                <button id="tabCustomize" class="flex-1 py-1.5 rounded-lg text-xs font-bold bg-orange-500 text-white transition">Player Setup</button>
+                <button id="tabStats" class="flex-1 py-1.5 rounded-lg text-xs font-bold text-gray-300 hover:text-white transition">Stats & History</button>
+            </div>
+
+            <!-- Tab Content: Customize -->
+            <div id="panelCustomize" class="flex flex-col gap-3">
+                <!-- Live Character Preview Box -->
+                <div class="relative w-full h-32 rounded-2xl bg-gradient-to-b from-sky-900/40 to-gray-900/80 border border-white/10 flex items-center justify-center overflow-hidden">
+                    <canvas id="previewCanvas" width="200" height="120" class="w-48 h-28"></canvas>
+                    <div class="absolute bottom-2 right-3 text-[10px] font-bold uppercase tracking-wider text-gray-400">Preview</div>
+                </div>
+
+                <!-- Archetype Selector -->
+                <div>
+                    <label class="text-[10px] font-bold uppercase tracking-wider text-gray-400 mb-1.5 block">Select Character</label>
+                    <div class="grid grid-cols-2 gap-2" id="archetypeGrid">
+                        <!-- Injected by JS -->
+                    </div>
+                </div>
+
+                <!-- Skin Tone Selector (5 Shades) -->
+                <div>
+                    <label class="text-[10px] font-bold uppercase tracking-wider text-gray-400 mb-1.5 block">Skin Tone (5 Shades)</label>
+                    <div class="flex items-center justify-between gap-2 bg-black/30 p-2 rounded-xl" id="toneGrid">
+                        <!-- Injected by JS -->
+                    </div>
+                </div>
+
+                <!-- CRUD Profile Actions -->
+                <div class="flex items-center gap-2 mt-1">
+                    <button id="saveProfileBtn" class="flex-1 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold transition">💾 Save Profile</button>
+                    <button id="resetProfileBtn" class="px-4 py-2.5 rounded-xl bg-red-500/20 hover:bg-red-500/30 text-red-300 text-xs font-bold transition">↺ Reset</button>
+                </div>
+            </div>
+
+            <!-- Tab Content: Stats & History -->
+            <div id="panelStats" class="hidden flex-col gap-3">
+                <div class="grid grid-cols-2 gap-2">
+                    <div class="bg-black/30 rounded-xl p-3 text-center">
+                        <div class="text-[10px] font-bold uppercase text-gray-400">Record (W-L)</div>
+                        <div id="statRecord" class="text-xl font-black text-white mt-0.5">0 - 0</div>
+                    </div>
+                    <div class="bg-black/30 rounded-xl p-3 text-center">
+                        <div class="text-[10px] font-bold uppercase text-gray-400">Career FG%</div>
+                        <div id="statPct" class="text-xl font-black text-orange-400 mt-0.5">0.0%</div>
+                    </div>
+                    <div class="bg-black/30 rounded-xl p-3 text-center">
+                        <div class="text-[10px] font-bold uppercase text-gray-400">Total Makes</div>
+                        <div id="statMakes" class="text-xl font-black text-emerald-400 mt-0.5">0</div>
+                    </div>
+                    <div class="bg-black/30 rounded-xl p-3 text-center">
+                        <div class="text-[10px] font-bold uppercase text-gray-400">Best Streak</div>
+                        <div id="statBestStreak" class="text-xl font-black text-amber-400 mt-0.5">0 🔥</div>
+                    </div>
+                </div>
+
+                <div>
+                    <div class="flex justify-between items-center mb-1.5">
+                        <span class="text-[10px] font-bold uppercase tracking-wider text-gray-400">Match History</span>
+                        <button id="clearHistoryBtn" class="text-[10px] font-bold text-red-400 hover:underline">Clear Data</button>
+                    </div>
+                    <div id="historyList" class="max-h-40 overflow-y-auto space-y-1.5 pr-1">
+                        <!-- Injected by JS -->
+                    </div>
+                </div>
+            </div>
+
+            <!-- Play & Invite CTAs -->
+            <div class="flex flex-col gap-2 mt-4">
+                <button id="playGameBtn" class="w-full py-3.5 rounded-2xl bg-gradient-to-r from-orange-500 to-amber-500 text-white font-black text-lg tracking-wide shadow-lg hover:brightness-110 active:scale-[0.98] transition">
+                    PLAY COURT
+                </button>
+                <div class="flex gap-2">
+                    <button id="inviteFriendsBtn" class="flex-1 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold flex items-center justify-center gap-1.5 transition">
+                        📤 Invite Friends
+                    </button>
+                    <button id="toggleAudioBtn" class="px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold transition">
+                        🔊 SFX On
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- PAUSE MENU OVERLAY -->
+    <div id="pauseOverlay" class="hidden fixed inset-0 z-40 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+        <div class="glass w-full max-w-xs rounded-3xl p-6 text-center shadow-2xl">
+            <h2 class="text-2xl font-black mb-4">PAUSED</h2>
+            <div class="flex flex-col gap-2.5">
+                <button id="resumeBtn" class="w-full py-3 rounded-xl bg-orange-500 hover:bg-orange-400 font-black text-sm transition">RESUME</button>
+                <button id="restartBtn" class="w-full py-3 rounded-xl bg-white/10 hover:bg-white/20 font-bold text-sm transition">RESTART MATCH</button>
+                <button id="quitMenuBtn" class="w-full py-3 rounded-xl bg-red-500/20 hover:bg-red-500/30 text-red-300 font-bold text-sm transition">MAIN MENU</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- GAME OVER / MATCH SUMMARY OVERLAY -->
+    <div id="endOverlay" class="hidden fixed inset-0 z-40 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm">
+        <div class="glass w-full max-w-sm rounded-3xl p-6 text-center shadow-2xl border-t-4 border-orange-500">
+            <div id="endBadge" class="inline-block px-3 py-1 rounded-full text-xs font-black uppercase tracking-wider mb-2 bg-emerald-500/20 text-emerald-300">
+                Victory!
+            </div>
+            <h2 id="endTitle" class="text-3xl font-black mb-1">MATCH WON</h2>
+            <p id="endSubtitle" class="text-xs text-gray-300 mb-4">You sunk 10 baskets before 5 misses!</p>
+
+            <div class="grid grid-cols-3 gap-2 mb-5">
+                <div class="bg-black/40 rounded-xl p-2.5">
+                    <div class="text-[10px] font-bold uppercase text-gray-400">Score</div>
+                    <div id="endMakes" class="text-xl font-black text-white">10</div>
+                </div>
+                <div class="bg-black/40 rounded-xl p-2.5">
+                    <div class="text-[10px] font-bold uppercase text-gray-400">FG %</div>
+                    <div id="endPct" class="text-xl font-black text-orange-400">71%</div>
+                </div>
+                <div class="bg-black/40 rounded-xl p-2.5">
+                    <div class="text-[10px] font-bold uppercase text-gray-400">Streak</div>
+                    <div id="endStreak" class="text-xl font-black text-amber-400">5 🔥</div>
+                </div>
+            </div>
+
+            <div class="flex flex-col gap-2.5">
+                <button id="playAgainBtn" class="w-full py-3.5 rounded-2xl bg-gradient-to-r from-orange-500 to-amber-500 text-white font-black text-base shadow-lg hover:brightness-110 active:scale-[0.98] transition">
+                    PLAY AGAIN
+                </button>
+                <div class="flex gap-2">
+                    <button id="shareResultBtn" class="flex-1 py-2.5 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 font-bold text-xs flex items-center justify-center gap-1.5 transition">
+                        🏆 Share Score
+                    </button>
+                    <button id="endMenuBtn" class="flex-1 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold text-xs transition">
+                        Menu
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        /**
+         * =========================================================================
+         * 1. CONFIGURATION, ARCHETYPES & PERSISTENT STORAGE (CRUD)
+         * =========================================================================
+         */
+        const STORAGE_KEY = 'nyc_park_hoops_save_v1';
+
+        const ARCHETYPES = [
+            { id: 'girl_pigtails', label: 'Girl (Pigtails)', jersey: '#ec4899', hair: '#271710', scale: 0.90 },
+            { id: 'boy', label: 'Boy', jersey: '#3b82f6', hair: '#1c1917', scale: 0.92 },
+            { id: 'adult_20s', label: '20s Hooper', jersey: '#f97316', hair: '#18181b', scale: 1.00 },
+            { id: 'gentleman_30s', label: '30s OG', jersey: '#10b981', hair: '#374151', scale: 1.04 }
+        ];
+
+        // 5 Inclusive Skin Tones
+        const SKIN_TONES = [
+            '#fce0c8', // Fair
+            '#e6b89c', // Light-Medium
+            '#c68652', // Medium
+            '#8d5524', // Deep
+            '#4a2c18'  // Rich Dark
+        ];
+
+        const DEFAULT_SAVE = {
+            profile: {
+                archetypeId: 'girl_pigtails',
+                skinIndex: 2,
+                lighting: 'day', // 'day' | 'sunset'
+                audioEnabled: true
+            },
+            stats: {
+                wins: 0,
+                losses: 0,
+                totalMakes: 0,
+                totalMisses: 0,
+                allTimeBestStreak: 0,
+                matchHistory: [] // max 50
+            }
+        };
+
+        let saveData = loadSaveData();
+
+        function loadSaveData() {
+            try {
+                const raw = localStorage.getItem(STORAGE_KEY);
+                if (!raw) return structuredClone(DEFAULT_SAVE);
+                const parsed = JSON.parse(raw);
+                return {
+                    profile: { ...DEFAULT_SAVE.profile, ...(parsed.profile || {}) },
+                    stats: { ...DEFAULT_SAVE.stats, ...(parsed.stats || {}) }
+                };
+            } catch (e) {
+                console.warn('Failed to load save data:', e);
+                return structuredClone(DEFAULT_SAVE);
+            }
+        }
+
+        function persistSave() {
+            try {
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(saveData));
+            } catch (e) {
+                console.warn('Failed to save data:', e);
+            }
+        }
+
+        function showToast(msg) {
+            const toast = document.getElementById('toast');
+            toast.textContent = msg;
+            toast.style.opacity = '1';
+            setTimeout(() => { toast.style.opacity = '0'; }, 2200);
+        }
+
+        /**
+         * =========================================================================
+         * 2. SYNTHESIZED AUDIO ENGINE (Tone.js)
+         *    - Amplified echoing swish
+         *    - Crushed soda can clank on pavement
+         *    - Atomic ignition progression on streak tiers 1-3
+         * =========================================================================
+         */
+        let audioReady = false;
+        let swishSynth, swishReverb, clankSynth, fireSub, steamSynth;
+
+        async function initAudio() {
+            if (audioReady || !saveData.profile.audioEnabled) return;
+            try {
+                await Tone.start();
+                swishReverb = new Tone.Reverb({ decay: 1.8, wet: 0.45 }).toDestination();
+
+                // Swish (high-pass noise whip)
+                swishSynth = new Tone.NoiseSynth({
+                    noise: { type: 'white' },
+                    envelope: { attack: 0.01, decay: 0.16, sustain: 0 }
+                }).connect(new Tone.Filter(1800, 'highpass').connect(swishReverb));
+
+                // Crushed soda can clank (metallic FM transient)
+                clankSynth = new Tone.MetalSynth({
+                    frequency: 420,
+                    envelope: { attack: 0.001, decay: 0.18, release: 0.08 },
+                    harmonicity: 5.1,
+                    modulationIndex: 32,
+                    resonance: 3500,
+                    octaves: 1.5
+                }).toDestination();
+                clankSynth.volume.value = -10;
+
+                // Atomic fire sub-bass boom
+                fireSub = new Tone.MembraneSynth({
+                    pitchDecay: 0.12,
+                    octaves: 4,
+                    oscillator: { type: 'sine' },
+                    envelope: { attack: 0.005, decay: 0.45, sustain: 0.01, release: 0.4 }
+                }).toDestination();
+
+                // Steam hiss on streak break
+                steamSynth = new Tone.NoiseSynth({
+                    noise: { type: 'pink' },
+                    envelope: { attack: 0.02, decay: 0.35, sustain: 0 }
+                }).connect(new Tone.Filter(900, 'bandpass').toDestination());
+                steamSynth.volume.value = -14;
+
+                audioReady = true;
+            } catch (e) {
+                console.warn('Audio init failed:', e);
+            }
+        }
+
+        function playSwish(streak) {
+            if (!saveData.profile.audioEnabled || !audioReady) return;
+            try {
+                swishSynth.triggerAttackRelease('8n');
+                if (streak >= 3) {
+                    // Atomic fire progression scales up with streak
+                    const vol = Math.min(2, -8 + (streak - 3) * 2.5);
+                    fireSub.volume.value = vol;
+                    const note = streak >= 5 ? 'C1' : 'E1';
+                    fireSub.triggerAttackRelease(note, '4n');
+                }
+            } catch (e) {}
+        }
+
+        function playClank(hadStreak) {
+            if (!saveData.profile.audioEnabled || !audioReady) return;
+            try {
+                // Multi-bounce crushed can rattle
+                const now = Tone.now();
+                clankSynth.triggerAttackRelease('C5', '32n', now);
+                clankSynth.triggerAttackRelease('G4', '32n', now + 0.07);
+                clankSynth.triggerAttackRelease('D5', '64n', now + 0.16);
+                if (hadStreak) {
+                    steamSynth.triggerAttackRelease('4n', now + 0.05);
+                }
+            } catch (e) {}
+        }
+
+        /**
+         * =========================================================================
+         * 3. GAME STATE, PHYSICS & ENTITIES
+         * =========================================================================
+         */
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+
+        let width = window.innerWidth;
+        let height = window.innerHeight;
+
+        function resizeCanvas() {
+            width = window.innerWidth;
+            height = window.innerHeight;
+            canvas.width = width;
+            canvas.height = height;
+        }
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
+
+        // States: 'MENU' | 'READY' | 'PLAYING' | 'PAUSED' | 'GAMEOVER'
+        let gameState = 'MENU';
+
+        // Match Stats
+        let makes = 0;
+        let misses = 0;
+        let currentStreak = 0;
+        let bestMatchStreak = 0;
+        let screenShake = 0;
+
+        // Hoop (moves left to right at top)
+        const hoop = {
+            x: width / 2,
+            y: 160,
+            vx: 150,
+            dir: 1,
+            rimWidth: 68,
+            boardWidth: 112,
+            boardHeight: 72,
+            netSway: 0
+        };
+
+        // Basketball
+        const ball = {
+            active: false,
+            x: width / 2,
+            y: height - 150,
+            vx: 0,
+            vy: 0,
+            scale: 1,
+            rotation: 0,
+            radius: 22,
+            resolved: false
+        };
+
+        // Particle Pool (for fire/ember trails & swish bursts)
+        const particles = [];
+        for (let i = 0; i < 70; i++) {
+            particles.push({ active: false, x: 0, y: 0, vx: 0, vy: 0, life: 0, maxLife: 1, size: 4, color: '#f97316' });
+        }
+
+        function spawnParticle(x, y, vx, vy, size, color, life) {
+            for (let p of particles) {
+                if (!p.active) {
+                    p.active = true;
+                    p.x = x; p.y = y;
+                    p.vx = vx; p.vy = vy;
+                    p.size = size;
+                    p.color = color;
+                    p.life = life;
+                    p.maxLife = life;
+                    break;
+                }
+            }
+        }
+
+        // Sideline & Baseline Spectators (NYC Park Patrons)
+        const spectators = [
+            { side: 'left', offset: 0.14, yOff: 0.56, color: '#ef4444', skin: SKIN_TONES[1], phase: 0, cheer: 0 },
+            { side: 'left', offset: 0.08, yOff: 0.62, color: '#3b82f6', skin: SKIN_TONES[3], phase: 1.5, cheer: 0 },
+            { side: 'left', offset: 0.18, yOff: 0.51, color: '#10b981', skin: SKIN_TONES[0], phase: 2.3, cheer: 0 },
+            { side: 'right', offset: 0.14, yOff: 0.56, color: '#f59e0b', skin: SKIN_TONES[4], phase: 0.7, cheer: 0 },
+            { side: 'right', offset: 0.08, yOff: 0.62, color: '#8b5cf6', skin: SKIN_TONES[2], phase: 3.1, cheer: 0 },
+            { side: 'right', offset: 0.18, yOff: 0.51, color: '#ec4899', skin: SKIN_TONES[1], phase: 4.0, cheer: 0 },
+        ];
+
+        function triggerSpectatorCheer() {
+            spectators.forEach(s => s.cheer = 1.0);
+        }
+
+        function getHeatTier() {
+            if (currentStreak >= 5) return 3; // On Fire / Atomic
+            if (currentStreak === 4) return 2; // Heating Up
+            if (currentStreak === 3) return 1; // Warming Up
+            return 0;
+        }
+
+        function shootBall() {
+            if (gameState !== 'PLAYING' || ball.active) return;
+            initAudio();
+            ball.active = true;
+            ball.resolved = false;
+            ball.x = width / 2;
+            ball.y = height - 155;
+            ball.vx = 0;
+            ball.vy = -(height * 1.15); // Crisp upward launch speed scaled to viewport
+            ball.scale = 1.0;
+        }
+
+        function resetBall() {
+            ball.active = false;
+            ball.x = width / 2;
+            ball.y = height - 155;
+            ball.scale = 1.0;
+            ball.resolved = false;
+        }
+
+        function updateHUD() {
+            document.getElementById('hudMakes').textContent = makes;
+            const attempts = makes + misses;
+            const pct = attempts > 0 ? Math.round((makes / attempts) * 100) : 0;
+            document.getElementById('hudPct').textContent = `${pct}%`;
+
+            // 5 Miss Slots
+            const slotsEl = document.getElementById('missSlots');
+            slotsEl.innerHTML = '';
+            for (let i = 0; i < 5; i++) {
+                const dot = document.createElement('div');
+                dot.className = `w-2.5 h-2.5 rounded-full transition-colors ${i < misses ? 'bg-red-500 shadow-[0_0_8px_#ef4444]' : 'bg-white/25'}`;
+                slotsEl.appendChild(dot);
+            }
+
+            // Streak Badge
+            const badge = document.getElementById('streakBadge');
+            const tier = getHeatTier();
+            if (tier > 0) {
+                badge.style.opacity = '1';
+                const icon = tier >= 3 ? '🌋' : '🔥';
+                const label = tier >= 3 ? `${currentStreak}x ON FIRE!` : tier === 2 ? `${currentStreak}x HEATING!` : `${currentStreak}x`;
+                document.getElementById('streakIcon').textContent = icon;
+                document.getElementById('streakText').textContent = label;
+                badge.classList.toggle('animate-fire', tier >= 2);
+            } else {
+                badge.style.opacity = '0';
+                badge.classList.remove('animate-fire');
+            }
+        }
+
+        function finishMatch(won) {
+            gameState = 'GAMEOVER';
+            const attempts = makes + misses;
+            const pct = attempts > 0 ? ((makes / attempts) * 100).toFixed(1) : '0.0';
+
+            // Update persistent stats
+            if (won) saveData.stats.wins++;
+            else saveData.stats.losses++;
+            saveData.stats.totalMakes += makes;
+            saveData.stats.totalMisses += misses;
+            if (bestMatchStreak > saveData.stats.allTimeBestStreak) {
+                saveData.stats.allTimeBestStreak = bestMatchStreak;
+            }
+            saveData.stats.matchHistory.unshift({
+                date: new Date().toLocaleDateString(),
+                result: won ? 'WIN' : 'LOSS',
+                makes,
+                misses,
+                pct,
+                bestStreak: bestMatchStreak
+            });
+            if (saveData.stats.matchHistory.length > 50) saveData.stats.matchHistory.pop();
+            persistSave();
+
+            // Populate Game Over overlay
+            document.getElementById('endBadge').textContent = won ? 'Victory!' : 'Eliminated';
+            document.getElementById('endBadge').className = `inline-block px-3 py-1 rounded-full text-xs font-black uppercase tracking-wider mb-2 ${won ? 'bg-emerald-500/20 text-emerald-300' : 'bg-red-500/20 text-red-300'}`;
+            document.getElementById('endTitle').textContent = won ? 'MATCH WON' : 'GAME OVER';
+            document.getElementById('endSubtitle').textContent = won ? 'You sunk 10 baskets before 5 misses!' : 'You hit 5 misses. Run it back!';
+            document.getElementById('endMakes').textContent = `${makes}/10`;
+            document.getElementById('endPct').textContent = `${Math.round(pct)}%`;
+            document.getElementById('endStreak').textContent = `${bestMatchStreak} 🔥`;
+
+            document.getElementById('hud').classList.add('hidden');
+            document.getElementById('endOverlay').classList.remove('hidden');
+        }
+
+        /**
+         * =========================================================================
+         * 4. RENDERING: OPEN NYC PARK COURT, HOOP, CHARACTER & VFX
+         * =========================================================================
+         */
+        function drawBackground() {
+            const isSunset = saveData.profile.lighting === 'sunset';
+
+            // Sky gradient
+            const skyGrad = ctx.createLinearGradient(0, 0, 0, height * 0.55);
+            if (isSunset) {
+                skyGrad.addColorStop(0, '#312e81');
+                skyGrad.addColorStop(0.5, '#c2410c');
+                skyGrad.addColorStop(1, '#fbbf24');
+            } else {
+                skyGrad.addColorStop(0, '#0284c7');
+                skyGrad.addColorStop(0.6, '#38bdf8');
+                skyGrad.addColorStop(1, '#bae6fd');
+            }
+            ctx.fillStyle = skyGrad;
+            ctx.fillRect(0, 0, width, height * 0.55);
+
+            // Distant NYC Skyline silhouettes & water towers
+            ctx.fillStyle = isSunset ? 'rgba(30,27,75,0.65)' : 'rgba(71,85,105,0.35)';
+            const bWidths = [48, 65, 38, 80, 52, 70, 44, 90, 60];
+            let bx = 0;
+            bWidths.forEach((bw, idx) => {
+                const bh = 80 + ((idx * 47) % 100);
+                ctx.fillRect(bx, height * 0.44 - bh, bw, bh + 40);
+                bx += bw - 4;
+            });
+
+            // Lush NYC Park Tree Canopy (no chain-link fence!)
+            const treeY = height * 0.44;
+            ctx.fillStyle = isSunset ? '#1e3a29' : '#15803d';
+            for (let tx = -20; tx < width + 60; tx += 75) {
+                ctx.beginPath();
+                ctx.arc(tx, treeY, 55, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            // Open Park Promenade & Low Wrought-Iron Railing
+            ctx.fillStyle = isSunset ? '#44403c' : '#cbd5e1';
+            ctx.fillRect(0, height * 0.44, width, height * 0.08);
+
+            // Low iron park rail
+            ctx.strokeStyle = '#1e293b';
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.moveTo(0, height * 0.45);
+            ctx.lineTo(width, height * 0.45);
+            ctx.stroke();
+
+            // 3D Perspective Asphalt Court Surface
+            const courtGrad = ctx.createLinearGradient(0, height * 0.48, 0, height);
+            courtGrad.addColorStop(0, isSunset ? '#334155' : '#475569');
+            courtGrad.addColorStop(1, isSunset ? '#0f172a' : '#1e293b');
+            ctx.fillStyle = courtGrad;
+            ctx.fillRect(0, height * 0.48, width, height * 0.52);
+
+            // Court Lines (Key, Sidelines, 3pt Arc)
+            ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+            ctx.lineWidth = 3;
+
+            // Left & Right perspective sidelines
+            ctx.beginPath();
+            ctx.moveTo(width * 0.22, height * 0.48);
+            ctx.lineTo(-width * 0.1, height);
+            ctx.moveTo(width * 0.78, height * 0.48);
+            ctx.lineTo(width * 1.1, height);
+            ctx.stroke();
+
+            // Painted Key Trapezoid
+            ctx.fillStyle = isSunset ? 'rgba(194,65,12,0.35)' : 'rgba(234,88,12,0.32)';
+            ctx.beginPath();
+            ctx.moveTo(width * 0.38, height * 0.48);
+            ctx.lineTo(width * 0.62, height * 0.48);
+            ctx.lineTo(width * 0.70, height * 0.75);
+            ctx.lineTo(width * 0.30, height * 0.75);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+
+            // Draw Spectators on Sidelines
+            spectators.forEach(s => {
+                const sx = s.side === 'left' ? width * s.offset : width * (1 - s.offset);
+                const bounce = s.cheer > 0 ? Math.abs(Math.sin(performance.now() * 0.015 + s.phase)) * 12 * s.cheer : 0;
+                const sy = height * s.yOff - bounce;
+
+                // Shadow
+                ctx.fillStyle = 'rgba(0,0,0,0.25)';
+                ctx.beginPath();
+                ctx.ellipse(sx, height * s.yOff + 18, 12, 4, 0, 0, Math.PI * 2);
+                ctx.fill();
+
+                // Torso
+                ctx.fillStyle = s.color;
+                ctx.beginPath();
+                ctx.roundRect(sx - 9, sy - 6, 18, 22, 6);
+                ctx.fill();
+
+                // Head
+                ctx.fillStyle = s.skin;
+                ctx.beginPath();
+                ctx.arc(sx, sy - 14, 7.5, 0, Math.PI * 2);
+                ctx.fill();
+
+                if (s.cheer > 0) s.cheer = Math.max(0, s.cheer - 0.02);
+            });
+        }
+
+        function drawHoop() {
+            const x = hoop.x;
+            const y = hoop.y;
+
+            // Backboard Pole / Stanchion
+            ctx.fillStyle = '#334155';
+            ctx.fillRect(x - 5, y - 10, 10, height * 0.48 - y);
+
+            // Backboard
+            ctx.fillStyle = 'rgba(255,255,255,0.92)';
+            ctx.strokeStyle = '#1e293b';
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.roundRect(x - hoop.boardWidth / 2, y - hoop.boardHeight / 2, hoop.boardWidth, hoop.boardHeight, 8);
+            ctx.fill();
+            ctx.stroke();
+
+            // Red/Orange Shooter's Square
+            ctx.strokeStyle = '#ea580c';
+            ctx.lineWidth = 3;
+            ctx.strokeRect(x - 20, y - 4, 40, 30);
+
+            // Rim
+            const rimY = y + 26;
+            ctx.strokeStyle = '#ea580c';
+            ctx.lineWidth = 5;
+            ctx.beginPath();
+            ctx.ellipse(x, rimY, hoop.rimWidth / 2, 8, 0, 0, Math.PI * 2);
+            ctx.stroke();
+
+            // Net (sways when ball goes in)
+            ctx.strokeStyle = 'rgba(255,255,255,0.8)';
+            ctx.lineWidth = 2;
+            const sway = hoop.netSway;
+            for (let i = -3; i <= 3; i++) {
+                ctx.beginPath();
+                ctx.moveTo(x + i * 9, rimY + 4);
+                ctx.lineTo(x + i * 5 + sway, rimY + 38);
+                ctx.stroke();
+            }
+            hoop.netSway *= 0.88;
+        }
+
+        function drawCharacter(targetCtx, x, y, archetypeId, skinIndex, scale = 1, holdingBall = true) {
+            const arch = ARCHETYPES.find(a => a.id === archetypeId) || ARCHETYPES[0];
+            const skin = SKIN_TONES[skinIndex] || SKIN_TONES[2];
+            const s = scale * arch.scale;
+
+            targetCtx.save();
+            targetCtx.translate(x, y);
+            targetCtx.scale(s, s);
+
+            // Floor Shadow
+            targetCtx.fillStyle = 'rgba(0,0,0,0.35)';
+            targetCtx.beginPath();
+            targetCtx.ellipse(0, 48, 24, 7, 0, 0, Math.PI * 2);
+            targetCtx.fill();
+
+            // Legs
+            targetCtx.fillStyle = '#1e293b';
+            targetCtx.fillRect(-13, 18, 10, 26);
+            targetCtx.fillRect(3, 18, 10, 26);
+
+            // Sneakers
+            targetCtx.fillStyle = '#f8fafc';
+            targetCtx.beginPath();
+            targetCtx.roundRect(-16, 42, 15, 7, 3);
+            targetCtx.roundRect(1, 42, 15, 7, 3);
+            targetCtx.fill();
+
+            // Jersey / Torso
+            targetCtx.fillStyle = arch.jersey;
+            targetCtx.beginPath();
+            targetCtx.roundRect(-18, -16, 36, 36, 10);
+            targetCtx.fill();
+
+            // Jersey Number "23"
+            targetCtx.fillStyle = 'rgba(255,255,255,0.9)';
+            targetCtx.font = 'bold 14px Inter, sans-serif';
+            targetCtx.textAlign = 'center';
+            targetCtx.fillText('23', 0, 6);
+
+            // Arms
+            targetCtx.fillStyle = skin;
+            targetCtx.beginPath();
+            targetCtx.roundRect(-25, -12, 8, 26, 4);
+            targetCtx.roundRect(17, -12, 8, 26, 4);
+            targetCtx.fill();
+
+            // Head
+            targetCtx.fillStyle = skin;
+            targetCtx.beginPath();
+            targetCtx.arc(0, -32, 15, 0, Math.PI * 2);
+            targetCtx.fill();
+
+            // Hair / Pigtails
+            targetCtx.fillStyle = arch.hair;
+            if (arch.id === 'girl_pigtails') {
+                // Top hair cap + 2 bouncing pigtails
+                targetCtx.beginPath();
+                targetCtx.arc(0, -35, 15, Math.PI, 0);
+                targetCtx.fill();
+                targetCtx.beginPath();
+                targetCtx.arc(-18, -32, 7.5, 0, Math.PI * 2);
+                targetCtx.arc(18, -32, 7.5, 0, Math.PI * 2);
+                targetCtx.fill();
+            } else if (arch.id === 'gentleman_30s') {
+                targetCtx.beginPath();
+                targetCtx.arc(0, -36, 14.5, Math.PI, 0);
+                targetCtx.fill();
+                // Subtle beard/goatee
+                targetCtx.beginPath();
+                targetCtx.arc(0, -23, 6, 0, Math.PI);
+                targetCtx.fill();
+            } else {
+                targetCtx.beginPath();
+                targetCtx.arc(0, -36, 15, Math.PI, 0);
+                targetCtx.fill();
+            }
+
+            // Basketball held in front
+            if (holdingBall) {
+                drawBasketball(targetCtx, 0, -2, 15, 0);
+            }
+
+            targetCtx.restore();
+        }
+
+        function drawBasketball(targetCtx, x, y, r, tier) {
+            targetCtx.save();
+            targetCtx.translate(x, y);
+
+            // Heat / Fire Glow
+            if (tier > 0) {
+                const glowR = r * (1.5 + tier * 0.45);
+                const grad = targetCtx.createRadialGradient(0, 0, r * 0.5, 0, 0, glowR);
+                if (tier >= 3) {
+                    grad.addColorStop(0, 'rgba(255,255,200,0.9)');
+                    grad.addColorStop(0.5, 'rgba(249,115,22,0.75)');
+                    grad.addColorStop(1, 'rgba(239,68,68,0)');
+                } else {
+                    grad.addColorStop(0, 'rgba(251,191,36,0.65)');
+                    grad.addColorStop(1, 'rgba(249,115,22,0)');
+                }
+                targetCtx.fillStyle = grad;
+                targetCtx.beginPath();
+                targetCtx.arc(0, 0, glowR, 0, Math.PI * 2);
+                targetCtx.fill();
+            }
+
+            // Ball Base
+            targetCtx.fillStyle = tier >= 3 ? '#fb923c' : '#ea580c';
+            targetCtx.beginPath();
+            targetCtx.arc(0, 0, r, 0, Math.PI * 2);
+            targetCtx.fill();
+
+            // Seams
+            targetCtx.strokeStyle = '#1f2937';
+            targetCtx.lineWidth = Math.max(1.2, r * 0.08);
+            targetCtx.stroke();
+            targetCtx.beginPath();
+            targetCtx.moveTo(-r, 0);
+            targetCtx.lineTo(r, 0);
+            targetCtx.moveTo(0, -r);
+            targetCtx.lineTo(0, r);
+            targetCtx.stroke();
+
+            targetCtx.restore();
+        }
+
+        /**
+         * =========================================================================
+         * 5. MAIN GAME LOOP (60 FPS)
+         * =========================================================================
+         */
+        let lastTime = performance.now();
+
+        function gameLoop(now) {
+            const dt = Math.min(0.05, (now - lastTime) / 1000);
+            lastTime = now;
+
+            // Update hoop movement
+            if (gameState === 'PLAYING' || gameState === 'READY' || gameState === 'MENU') {
+                const speedMultiplier = 1 + (makes * 0.06);
+                hoop.x += hoop.vx * speedMultiplier * hoop.dir * dt;
+                const margin = Math.max(70, width * 0.14);
+                if (hoop.x > width - margin) {
+                    hoop.x = width - margin;
+                    hoop.dir = -1;
+                } else if (hoop.x < margin) {
+                    hoop.x = margin;
+                    hoop.dir = 1;
+                }
+            }
+
+            // Update Ball Physics
+            if (gameState === 'PLAYING' && ball.active) {
+                ball.y += ball.vy * dt;
+                // 3D depth scaling as ball flies toward the hoop
+                const progress = Math.max(0, Math.min(1, (height - 155 - ball.y) / (height - 155 - hoop.y)));
+                ball.scale = 1 - progress * 0.42;
+
+                // Spawn Heat Trail Particles
+                const tier = getHeatTier();
+                if (tier > 0 && Math.random() < 0.75) {
+                    const pColor = tier >= 3 ? (Math.random() > 0.5 ? '#fde047' : '#ef4444') : '#f97316';
+                    spawnParticle(
+                        ball.x + (Math.random() - 0.5) * 14,
+                        ball.y + 8,
+                        (Math.random() - 0.5) * 40,
+                        40 + Math.random() * 60,
+                        4 + tier * 2.5,
+                        pColor,
+                        0.35 + tier * 0.08
+                    );
+                }
+
+                // Check Hoop Intersection
+                const rimY = hoop.y + 26;
+                if (!ball.resolved && ball.y <= rimY + 12) {
+                    ball.resolved = true;
+                    const dist = Math.abs(ball.x - hoop.x);
+                    if (dist <= hoop.rimWidth * 0.58) {
+                        // SWISH / MAKE!
+                        makes++;
+                        currentStreak++;
+                        if (currentStreak > bestMatchStreak) bestMatchStreak = currentStreak;
+                        hoop.netSway = (Math.random() - 0.5) * 16;
+                        playSwish(currentStreak);
+                        triggerSpectatorCheer();
+
+                        // Celebration burst
+                        for (let i = 0; i < 18; i++) {
+                            spawnParticle(
+                                hoop.x, rimY,
+                                (Math.random() - 0.5) * 260,
+                                (Math.random() - 0.5) * 200,
+                                4 + Math.random() * 4,
+                                currentStreak >= 3 ? '#fbbf24' : '#34d399',
+                                0.5
+                            );
+                        }
+                    } else {
+                        // MISS / CLANK!
+                        const hadStreak = currentStreak >= 3;
+                        misses++;
+                        currentStreak = 0;
+                        screenShake = 10;
+                        playClank(hadStreak);
+                    }
+                    updateHUD();
+                    resetBall();
+
+                    if (makes >= 10) finishMatch(true);
+                    else if (misses >= 5) finishMatch(false);
+                }
+            }
+
+            // Update Particles
+            particles.forEach(p => {
+                if (!p.active) return;
+                p.life -= dt;
+                if (p.life <= 0) { p.active = false; return; }
+                p.x += p.vx * dt;
+                p.y += p.vy * dt;
+            });
+
+            // Render Frame
+            ctx.save();
+            if (screenShake > 0) {
+                ctx.translate((Math.random() - 0.5) * screenShake, (Math.random() - 0.5) * screenShake);
+                screenShake *= 0.85;
+            }
+
+            drawBackground();
+            drawHoop();
+
+            // Render Particles
+            particles.forEach(p => {
+                if (!p.active) return;
+                ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
+                ctx.fillStyle = p.color;
+                ctx.beginPath();
+                ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+                ctx.fill();
+            });
+            ctx.globalAlpha = 1;
+
+            // Render Player
+            drawCharacter(ctx, width / 2, height - 105, saveData.profile.archetypeId, saveData.profile.skinIndex, 1.15, !ball.active);
+
+            // Render Active Ball
+            if (ball.active) {
+                drawBasketball(ctx, ball.x, ball.y, ball.radius * ball.scale, getHeatTier());
+            }
+
+            ctx.restore();
+            requestAnimationFrame(gameLoop);
+        }
+
+        /**
+         * =========================================================================
+         * 6. UI WIRING, PREVIEW, STATS & SHARING
+         * =========================================================================
+         */
+        function renderPreview() {
+            const pCanvas = document.getElementById('previewCanvas');
+            const pCtx = pCanvas.getContext('2d');
+            pCtx.clearRect(0, 0, pCanvas.width, pCanvas.height);
+            drawCharacter(pCtx, pCanvas.width / 2, 75, saveData.profile.archetypeId, saveData.profile.skinIndex, 1.0, true);
+        }
+
+        function renderSelectors() {
+            const archGrid = document.getElementById('archetypeGrid');
+            archGrid.innerHTML = '';
+            ARCHETYPES.forEach(a => {
+                const btn = document.createElement('button');
+                const active = saveData.profile.archetypeId === a.id;
+                btn.className = `py-2 px-3 rounded-xl text-xs font-bold border transition ${active ? 'bg-orange-500 border-orange-300 text-white' : 'bg-white/5 border-white/10 text-gray-300 hover:bg-white/10'}`;
+                btn.textContent = a.label;
+                btn.onclick = () => {
+                    saveData.profile.archetypeId = a.id;
+                    renderSelectors();
+                    renderPreview();
+                };
+                archGrid.appendChild(btn);
+            });
+
+            const toneGrid = document.getElementById('toneGrid');
+            toneGrid.innerHTML = '';
+            SKIN_TONES.forEach((hex, idx) => {
+                const btn = document.createElement('button');
+                const active = saveData.profile.skinIndex === idx;
+                btn.className = `w-9 h-9 rounded-full transition transform ${active ? 'ring-2 ring-white scale-110' : 'opacity-80 hover:opacity-100'}`;
+                btn.style.backgroundColor = hex;
+                btn.onclick = () => {
+                    saveData.profile.skinIndex = idx;
+                    renderSelectors();
+                    renderPreview();
+                };
+                toneGrid.appendChild(btn);
+            });
+        }
+
+        function renderStats() {
+            const st = saveData.stats;
+            document.getElementById('statRecord').textContent = `${st.wins} - ${st.losses}`;
+            const att = st.totalMakes + st.totalMisses;
+            document.getElementById('statPct').textContent = att > 0 ? `${((st.totalMakes / att) * 100).toFixed(1)}%` : '0.0%';
+            document.getElementById('statMakes').textContent = st.totalMakes;
+            document.getElementById('statBestStreak').textContent = `${st.allTimeBestStreak} 🔥`;
+
+            const list = document.getElementById('historyList');
+            list.innerHTML = '';
+            if (st.matchHistory.length === 0) {
+                list.innerHTML = '<div class="text-xs text-gray-400 text-center py-4">No matches played yet. Hit the court!</div>';
+                return;
+            }
+            st.matchHistory.forEach(m => {
+                const row = document.createElement('div');
+                row.className = 'flex items-center justify-between bg-black/30 rounded-lg px-3 py-2 text-xs';
+                row.innerHTML = `
+                    <span class="font-bold ${m.result === 'WIN' ? 'text-emerald-400' : 'text-red-400'}">${m.result}</span>
+                    <span class="text-gray-300">${m.makes}/10 (${m.pct}%)</span>
+                    <span class="text-amber-400 font-bold">${m.bestStreak}🔥</span>
+                `;
+                list.appendChild(row);
+            });
+        }
+
+        function shareText(text) {
+            if (navigator.share) {
+                navigator.share({ title: 'NYC Park Hoops', text }).catch(() => {});
+            } else {
+                const ta = document.createElement('textarea');
+                ta.value = text;
+                document.body.appendChild(ta);
+                ta.select();
+                document.execCommand('copy');
+                document.body.removeChild(ta);
+                showToast('Copied to clipboard!');
+            }
+        }
+
+        function startNewMatch() {
+            makes = 0; misses = 0; currentStreak = 0; bestMatchStreak = 0;
+            resetBall();
+            updateHUD();
+            document.getElementById('menuOverlay').classList.add('hidden');
+            document.getElementById('endOverlay').classList.add('hidden');
+            document.getElementById('pauseOverlay').classList.add('hidden');
+            document.getElementById('hud').classList.remove('hidden');
+            document.getElementById('readyPrompt').classList.remove('hidden');
+            gameState = 'READY';
+        }
+
+        // Event Listeners
+        document.getElementById('playGameBtn').onclick = () => { initAudio(); startNewMatch(); };
+        document.getElementById('goBtn').onclick = () => {
+            initAudio();
+            document.getElementById('readyPrompt').classList.add('hidden');
+            gameState = 'PLAYING';
+        };
+        document.getElementById('playAgainBtn').onclick = startNewMatch;
+        document.getElementById('restartBtn').onclick = startNewMatch;
+
+        // Shooting Input (Tap/Click anywhere on canvas during play)
+        canvas.addEventListener('pointerdown', (e) => {
+            if (gameState === 'PLAYING') shootBall();
+        });
+
+        // Pause / Menu
+        document.getElementById('pauseBtn').onclick = () => {
+            if (gameState === 'PLAYING' || gameState === 'READY') {
+                gameState = 'PAUSED';
+                document.getElementById('pauseOverlay').classList.remove('hidden');
+            }
+        };
+        document.getElementById('resumeBtn').onclick = () => {
+            document.getElementById('pauseOverlay').classList.add('hidden');
+            gameState = document.getElementById('readyPrompt').classList.contains('hidden') ? 'PLAYING' : 'READY';
+        };
+        const goMenu = () => {
+            gameState = 'MENU';
+            document.getElementById('hud').classList.add('hidden');
+            document.getElementById('pauseOverlay').classList.add('hidden');
+            document.getElementById('endOverlay').classList.add('hidden');
+            document.getElementById('menuOverlay').classList.remove('hidden');
+            renderStats();
+        };
+        document.getElementById('quitMenuBtn').onclick = goMenu;
+        document.getElementById('endMenuBtn').onclick = goMenu;
+
+        // Tabs
+        document.getElementById('tabCustomize').onclick = () => {
+            document.getElementById('panelCustomize').classList.remove('hidden');
+            document.getElementById('panelStats').classList.add('hidden');
+            document.getElementById('tabCustomize').className = 'flex-1 py-1.5 rounded-lg text-xs font-bold bg-orange-500 text-white transition';
+            document.getElementById('tabStats').className = 'flex-1 py-1.5 rounded-lg text-xs font-bold text-gray-300 hover:text-white transition';
+        };
+        document.getElementById('tabStats').onclick = () => {
+            renderStats();
+            document.getElementById('panelCustomize').classList.add('hidden');
+            document.getElementById('panelStats').classList.remove('hidden');
+            document.getElementById('tabStats').className = 'flex-1 py-1.5 rounded-lg text-xs font-bold bg-orange-500 text-white transition';
+            document.getElementById('tabCustomize').className = 'flex-1 py-1.5 rounded-lg text-xs font-bold text-gray-300 hover:text-white transition';
+        };
+
+        // CRUD & Settings
+        document.getElementById('saveProfileBtn').onclick = () => { persistSave(); showToast('Player profile saved!'); };
+        document.getElementById('resetProfileBtn').onclick = () => {
+            saveData.profile.archetypeId = DEFAULT_SAVE.profile.archetypeId;
+            saveData.profile.skinIndex = DEFAULT_SAVE.profile.skinIndex;
+            persistSave();
+            renderSelectors();
+            renderPreview();
+            showToast('Profile reset to default');
+        };
+        document.getElementById('clearHistoryBtn').onclick = () => {
+            saveData.stats = structuredClone(DEFAULT_SAVE.stats);
+            persistSave();
+            renderStats();
+            showToast('Match history cleared');
+        };
+        document.getElementById('toggleLightingBtn').onclick = () => {
+            saveData.profile.lighting = saveData.profile.lighting === 'day' ? 'sunset' : 'day';
+            const isSunset = saveData.profile.lighting === 'sunset';
+            document.getElementById('lightingIcon').textContent = isSunset ? '🌇' : '☀️';
+            document.getElementById('lightingLabel').textContent = isSunset ? 'Sunset' : 'Day';
+            persistSave();
+        };
+        document.getElementById('toggleAudioBtn').onclick = () => {
+            saveData.profile.audioEnabled = !saveData.profile.audioEnabled;
+            document.getElementById('toggleAudioBtn').textContent = saveData.profile.audioEnabled ? '🔊 SFX On' : '🔇 Muted';
+            persistSave();
+        };
+
+        // Sharing
+        document.getElementById('inviteFriendsBtn').onclick = () => {
+            shareText("Come shoot hoops with me in NYC Park Hoops! First to 10 baskets before 5 misses.");
+        };
+        document.getElementById('shareResultBtn').onclick = () => {
+            const pct = makes + misses > 0 ? Math.round((makes / (makes + misses)) * 100) : 0;
+            shareText(`I just finished a match in NYC Park Hoops: ${makes}/10 baskets (${pct}% FG) with a ${bestMatchStreak}x streak! 🔥`);
+        };
+
+        // Boot
+        window.onload = function () {
+            renderSelectors();
+            renderPreview();
+            renderStats();
+            requestAnimationFrame(gameLoop);
+        };
+    </script>
+</body>
+</html>
